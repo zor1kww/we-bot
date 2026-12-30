@@ -2,6 +2,8 @@ package com.webot
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
@@ -22,6 +24,7 @@ import android.widget.TextView
 import kotlin.math.abs
 
 class BotService : AccessibilityService() {
+    private val CHUNK = 100_000
     private val main = Handler(Looper.getMainLooper())
     private var panel: LinearLayout? = null
     private lateinit var status: TextView
@@ -95,19 +98,26 @@ class BotService : AccessibilityService() {
 
     private fun write(text: String) {
         val node = field() ?: return say("Поле ввода не найдено")
+        val args = Bundle()
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+        if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return say("Поле не даёт себя очистить")
+        paste(node, text.chunked(CHUNK), 0)
+    }
+
+    /** Вставляет по куску через буфер обмена: целиком часть не проходит. */
+    private fun paste(node: AccessibilityNodeInfo, parts: List<String>, i: Int) {
+        if (i == parts.size) return say("Вставлено кусков: $i из $i\nПроверь конец поля")
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         val ok = try {
-            val args = Bundle()
-            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        } catch (e: Exception) {
-            return say("Ошибка вставки: ${e.javaClass.simpleName}")
-        }
-        if (!ok) return say("Поле не приняло текст (${text.length} симв.)")
-        say("Записываю…")
-        main.postDelayed({
+            clipboard.setPrimaryClip(ClipData.newPlainText("we", parts[i]))
             node.refresh()
-            say("Отправлено: ${text.length}\nПрочитано: ${node.text?.length ?: 0}")
-        }, 3000)
+            node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        } catch (e: Exception) {
+            return say("Кусок ${i + 1}: ${e.javaClass.simpleName}")
+        }
+        if (!ok) return say("Кусок ${i + 1} из ${parts.size} не вставился")
+        say("Кусок ${i + 1} из ${parts.size}")
+        main.postDelayed({ paste(node, parts, i + 1) }, 1500)
     }
 
     private fun send() {
